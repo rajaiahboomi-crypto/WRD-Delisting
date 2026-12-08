@@ -15,7 +15,7 @@ main{max-width:1400px;margin:auto;padding:14px}.panel,.kpi,.chart,.table-wrap{ba
 .filters{display:grid;grid-template-columns:repeat(6,minmax(145px,1fr));gap:10px;padding:12px;margin-bottom:12px}
 label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 select,input,textarea{width:100%;margin-top:4px;padding:10px;border:1px solid #cbd5df;border-radius:9px;background:#fff;color:var(--text)}
-.actions{display:flex;align-items:end;gap:8px;flex-wrap:wrap}.btn{border:0;border-radius:9px;padding:10px 12px;background:var(--p);color:#fff;font-weight:700;cursor:pointer}.btn.secondary{background:#e7eef3;color:#294154}.btn.success{background:var(--ok)}
+.actions{display:flex;align-items:end;gap:8px;flex-wrap:wrap;grid-column:span 2}.btn{border:0;border-radius:9px;padding:10px 12px;background:var(--p);color:#fff;font-weight:700;cursor:pointer}.btn.secondary{background:#e7eef3;color:#294154}.btn.success{background:var(--ok)}
 .kpis{display:grid;grid-template-columns:repeat(7,1fr);gap:10px;margin-bottom:12px}.kpi{padding:14px}.kpi span{display:block;color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase}.kpi strong{display:block;font-size:24px;margin-top:4px;color:var(--p)}
 .charts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}.chart{padding:14px}.chart h2{font-size:15px;margin:0 0 12px}
 .bar-row{display:grid;grid-template-columns:minmax(100px,180px) 1fr 38px;gap:8px;align-items:center;margin:8px 0}.bar-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar-bg{height:12px;background:#e8eff3;border-radius:8px;overflow:hidden}.bar-fill{height:100%;background:linear-gradient(90deg,var(--p2),#38bdf8);border-radius:8px}.bar-value{text-align:right;font-weight:700}
@@ -53,6 +53,21 @@ dialog::backdrop{background:#0f172a99}
 .footer-note a{color:var(--p);font-weight:700;text-decoration:none}
 .footer-note a:hover{text-decoration:underline}
 
+
+#printArea{display:none}
+@media print{
+  @page{size:A4 landscape;margin:10mm}
+  body{background:#fff}
+  body>*:not(#printArea){display:none!important}
+  #printArea{display:block;font:10px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#000}
+  #printArea h1{font-size:16px;margin:0 0 4px;color:#075985}
+  #printArea .meta{margin:0 0 8px;color:#333}
+  #printArea table{min-width:0;width:100%;border-collapse:collapse}
+  #printArea th,#printArea td{border:1px solid #999;padding:3px 4px;position:static;font-size:9px}
+  #printArea th{background:#e5eef3;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printArea thead{display:table-header-group}
+  #printArea tr{page-break-inside:avoid}
+}
 </style>
 </head>
 <body>
@@ -78,6 +93,8 @@ dialog::backdrop{background:#0f172a99}
 <div style="grid-column:span 2"><label>Search<input id="search" placeholder="Village, SF No., Engineer, tank..."></label></div>
 <div class="actions">
 <button class="btn secondary" id="reset">Reset</button>
+<button class="btn success" id="downloadExcel" title="Download the filtered records as an Excel file">Download Excel</button>
+<button class="btn" id="downloadPdf" title="Open the filtered records as a printable report and save it as PDF">Download PDF</button>
 
 </div>
 </section>
@@ -113,6 +130,8 @@ dialog::backdrop{background:#0f172a99}
 </div>
 <div class="details" id="detailGrid"></div>
 </dialog>
+
+<div id="printArea"></div>
 
 <script src="data.js"></script>
 <script>
@@ -191,6 +210,82 @@ if(updatedEl){
     updatedEl.textContent="Update timestamp unavailable";
   }
 }
+
+/* ---------- Export of the filtered records (works offline, no libraries) ---------- */
+const EXPORT_COLUMNS=["S. No.","DISTRICT","TALUK","VILLAGE","BASIN DIVISION","TANK","S.F. No.","HECTARE","POCKETS",
+  "CURRENT STATUS","NAME OF THE EXECUTIVE ENGINEER","AFFIDAVIT COMPLETED DATE","ONLINE APPLICATION DATE to AD MINES",
+  "ONLINE CHALLAN  TO AD MINES","PRECISE LETTER COMMUNICATED DATE","MINING PLAN COMPLETED DATE","EC ONLINE APPLICATION DATE",
+  "SEAC MEETING","AUTHORITY MEETING","EC STATUS","E-MAIL ID"];
+const FILTER_LABELS={district:"District",taluk:"Taluk",village:"Village",basin:"Basin Division",tank:"Tank",currentStatus:"Status"};
+function exportColumns(){const extra=new Set();filtered.forEach(r=>Object.keys(r).forEach(k=>{if(!k.startsWith("_")&&!EXPORT_COLUMNS.includes(k))extra.add(k)}));return EXPORT_COLUMNS.concat([...extra])}
+function exportValue(v){return (v===null||v===undefined)?"":(typeof v==="number"?v:normalize(v))}
+function activeFilters(){const out=[];for(const id of Object.keys(fields)){const v=$(id).value;if(v)out.push([FILTER_LABELS[id],v])}const q=$("search").value.trim();if(q)out.push(["Search",q]);return out}
+function exportFileName(ext){const parts=activeFilters().map(([,v])=>v);const tag=parts.length?parts.join("_"):"All";const d=new Date(),pad=n=>String(n).padStart(2,"0");return `WRD_Applications_${tag}_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.${ext}`.replace(/[^\w.\-]+/g,"_").replace(/_+/g,"_")}
+function escXml(v){return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+const escHtml=escXml;
+function colName(i){let s="";i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s}
+
+const CRC_TABLE=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_TABLE[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}
+function zipStore(files){ // files: [{name, data:string}] -> Blob (ZIP, no compression)
+  const enc=new TextEncoder(),chunks=[],central=[];let offset=0;
+  const d=new Date(),dosTime=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),dosDate=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+  for(const f of files){
+    const name=enc.encode(f.name),data=enc.encode(f.data),crc=crc32(data);
+    const h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);
+    h.setUint16(10,dosTime,true);h.setUint16(12,dosDate,true);h.setUint32(14,crc,true);
+    h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,name.length,true);h.setUint16(28,0,true);
+    chunks.push(h,name,data);
+    const c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(10,0,true);
+    c.setUint16(12,dosTime,true);c.setUint16(14,dosDate,true);c.setUint32(16,crc,true);c.setUint32(20,data.length,true);
+    c.setUint32(24,data.length,true);c.setUint16(28,name.length,true);c.setUint32(42,offset,true);
+    central.push(c,name);
+    offset+=30+name.length+data.length;
+  }
+  const size=central.reduce((s,x)=>s+x.byteLength,0);
+  const e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);
+  e.setUint32(12,size,true);e.setUint32(16,offset,true);
+  return new Blob([...chunks,...central,e],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function buildXlsx(columns,rows){
+  const cell=(v,ref,style)=>typeof v==="number"?`<c r="${ref}"${style}><v>${v}</v></c>`:(v===""?"":`<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${escXml(v)}</t></is></c>`);
+  const all=[columns,...rows.map(r=>columns.map(c=>exportValue(r[c])))];
+  const sheetRows=all.map((row,ri)=>`<row r="${ri+1}">${row.map((v,ci)=>cell(v,colName(ci)+(ri+1),ri===0?' s="1"':"")).join("")}</row>`).join("");
+  const widths=columns.map((c,i)=>{const w=Math.min(45,Math.max(8,...all.map(r=>String(r[i]??"").length))+2);return `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`}).join("");
+  const last=colName(columns.length-1)+all.length;
+  const x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  return zipStore([
+    {name:"[Content_Types].xml",data:x+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'},
+    {name:"_rels/.rels",data:x+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
+    {name:"xl/workbook.xml",data:x+`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Applications" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Applications!$A$1:$${colName(columns.length-1)}$${all.length}</definedName></definedNames></workbook>`},
+    {name:"xl/_rels/workbook.xml.rels",data:x+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'},
+    {name:"xl/styles.xml",data:x+'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE5EEF3"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'},
+    {name:"xl/worksheets/sheet1.xml",data:x+`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${last}"/></worksheet>`}
+  ]);
+}
+function downloadBlob(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+function downloadExcel(){if(!filtered.length){alert("No records match the current filters.");return}downloadBlob(buildXlsx(exportColumns(),filtered),exportFileName("xlsx"))}
+
+const PDF_COLUMNS=[["S. No.","S.No."],["DISTRICT","District"],["TALUK","Taluk"],["VILLAGE","Village"],["BASIN DIVISION","Basin Division"],["TANK","Tank"],["S.F. No.","S.F. No."],["HECTARE","Area (Ha)"],["NAME OF THE EXECUTIVE ENGINEER","Executive Engineer"],["CURRENT STATUS","Current Status"]];
+function downloadPdf(){
+  if(!filtered.length){alert("No records match the current filters.");return}
+  const f=activeFilters();
+  const area=filtered.reduce((s,r)=>s+(Number(r._AREA_DECIMAL)||0),0).toFixed(2);
+  $("printArea").innerHTML=`<h1>WRD Application Report</h1>
+    <p class="meta"><b>Filters:</b> ${f.length?f.map(([k,v])=>`${escHtml(k)}: ${escHtml(v)}`).join(" &nbsp;|&nbsp; "):"None (all records)"}<br>
+    <b>Records:</b> ${filtered.length} &nbsp;|&nbsp; <b>Total area:</b> ${area} Ha &nbsp;|&nbsp; <b>Data updated:</b> ${escHtml($("lastUpdated").textContent)} &nbsp;|&nbsp; <b>Printed:</b> ${escHtml(new Date().toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"}))}</p>
+    <table><thead><tr>${PDF_COLUMNS.map(([,h])=>`<th>${h}</th>`).join("")}</tr></thead>
+    <tbody>${filtered.map(r=>`<tr>${PDF_COLUMNS.map(([k])=>`<td>${escHtml(clean(normalize(r[k])))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  const oldTitle=document.title;document.title=exportFileName("pdf").replace(/\.pdf$/,"");
+  const restore=()=>{document.title=oldTitle;window.removeEventListener("afterprint",restore)};
+  window.addEventListener("afterprint",restore);
+  window.print();
+}
+$("downloadExcel").addEventListener("click",downloadExcel);
+$("downloadPdf").addEventListener("click",downloadPdf);
 render();
 if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("service-worker.js");
 </script>
