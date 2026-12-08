@@ -54,6 +54,17 @@ dialog::backdrop{background:#0f172a99}
 .footer-note a:hover{text-decoration:underline}
 
 
+.updbtn{border:0;border-radius:8px;padding:6px 10px;background:var(--p);color:#fff;font-weight:700;font-size:12px;cursor:pointer;white-space:nowrap}
+.updbtn:hover{background:var(--p2)}
+.edited-tag{display:inline-block;margin-left:6px;padding:2px 6px;border-radius:99px;background:#fef3c7;color:#92400e;font-size:10px;font-weight:700}
+tr.edited td:first-child{box-shadow:inset 3px 0 0 #f59e0b}
+.edits-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;background:#fffbeb;border-top:1px solid #fde68a;color:#78350f;font-size:13px}
+.edits-bar .btn{padding:7px 10px;font-size:12px}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.form-grid .full{grid-column:1/-1}
+.form-note{margin:12px 0 0;color:var(--muted);font-size:12px}
+.form-err{color:#b91c1c;font-size:12px;margin-top:8px}
+@media(max-width:640px){.form-grid{grid-template-columns:1fr}}
 #printArea{display:none}
 @media print{
   @page{size:A4 landscape;margin:10mm}
@@ -94,7 +105,7 @@ dialog::backdrop{background:#0f172a99}
 <div class="actions">
 <button class="btn secondary" id="reset">Reset</button>
 <button class="btn success" id="downloadExcel" title="Download the filtered records as an Excel file">Download Excel</button>
-<button class="btn" id="downloadPdf" title="Open the filtered records as a printable report and save it as PDF">Download PDF</button>
+<button class="btn" id="downloadPdf" title="Download the filtered records as a PDF file">Download PDF</button>
 
 </div>
 </section>
@@ -117,8 +128,13 @@ dialog::backdrop{background:#0f172a99}
 <section class="table-wrap">
 <div class="table-head"><h2>Application Records</h2><span class="count" id="resultCount"></span></div>
 <div class="table-scroll"><table>
-<thead><tr><th>S.No.</th><th>District</th><th>Taluk</th><th>Village</th><th>Basin Division</th><th>Tank</th><th>S.F. No.</th><th>Area</th><th>Current Status</th></tr></thead>
+<thead><tr><th>S.No.</th><th>District</th><th>Taluk</th><th>Village</th><th>Basin Division</th><th>Tank</th><th>S.F. No.</th><th>Area</th><th>Current Status</th><th>Action</th></tr></thead>
 <tbody id="tbody"></tbody></table><div class="empty" id="empty" hidden>No matching applications found.</div></div>
+<div class="edits-bar" id="editsBar" hidden>
+<span id="editsText"></span>
+<button class="btn success" id="downloadDataJs" title="Download data.js with your status updates, then upload it to GitHub">Download updated data.js</button>
+<button class="btn secondary" id="clearEdits" title="Remove the status updates saved in this browser">Clear my updates</button>
+</div>
 <div class="footer-note">Developed and Maintained by AppGeo Private Limited &nbsp;|&nbsp; <a href="tel:+919176735577">+91 91767 35577</a></div>
 </section>
 </main>
@@ -131,6 +147,29 @@ dialog::backdrop{background:#0f172a99}
 <div class="details" id="detailGrid"></div>
 </dialog>
 
+<dialog id="statusDialog">
+<form id="statusForm">
+<div class="modal-head">
+<h3 id="statusTitle">Update Status</h3>
+<button type="button" class="close" id="statusClose">×</button>
+</div>
+<div class="modal-body">
+<div class="form-grid">
+<div class="full"><label>Current Status<select id="stSelect"></select></label></div>
+<div class="full" id="stOtherWrap" hidden><label>New status name<input id="stOther" placeholder="Type the new status"></label></div>
+<div id="stDates" class="form-grid full"></div>
+</div>
+<div class="form-err" id="stErr" hidden></div>
+<p class="form-note">Dates are in DD.MM.YYYY format. Updates are saved in this browser only. To publish them for everyone, click "Download updated data.js" below the table and upload that file to GitHub.</p>
+<div class="modal-actions">
+<button type="button" class="btn secondary" id="stRevert" title="Go back to the original values for this record">Undo my changes</button>
+<button type="button" class="btn secondary" id="stCancel">Cancel</button>
+<button type="submit" class="btn success">Save</button>
+</div>
+</div>
+</form>
+</dialog>
+
 <div id="printArea"></div>
 
 <script src="data.js"></script>
@@ -138,9 +177,27 @@ dialog::backdrop{background:#0f172a99}
 const BASE = window.WRD_DATA || [];
 const DATA_UPDATED_AT = window.WRD_DATA_UPDATED_AT || "";
 const EXCEL_MODIFIED_AT = window.WRD_EXCEL_MODIFIED_AT || "";
-const STORE_KEY="wrdStatusUpdatesV2";
-let updates={};
-function mergedData(){return BASE.map(r=>({...r,...(updates[r._ID]||{})}))}
+const STORE_KEY="wrdStatusUpdatesV3";
+const BASE_BY_ID=new Map(BASE.map(r=>[String(r._ID),r]));
+let updates=loadUpdates();
+function sameVal(a,b){return String(a??"").replace(/\s+/g," ").trim()===String(b??"").replace(/\s+/g," ").trim()}
+function loadUpdates(){
+  let raw={};try{raw=JSON.parse(localStorage.getItem(STORE_KEY)||"{}")||{}}catch(e){raw={}}
+  const out={};
+  for(const [id,u] of Object.entries(raw)){
+    const base=BASE_BY_ID.get(id);if(!base||!u||!u.fields)continue;
+    const f={};
+    for(const [k,v] of Object.entries(u.fields)){
+      // keep an edit only if data.js still holds the value it was made from and doesn't already have it
+      if(sameVal(base[k],v.orig)&&!sameVal(base[k],v.val))f[k]=v;
+    }
+    if(Object.keys(f).length)out[id]={at:u.at,fields:f};
+  }
+  return out;
+}
+function saveUpdates(){try{localStorage.setItem(STORE_KEY,JSON.stringify(updates))}catch(e){alert("Could not save in this browser: "+e.message)}}
+function applyEdit(r){const u=updates[r._ID];if(!u)return r;const o={...r};for(const [k,v] of Object.entries(u.fields))o[k]=v.val;return o}
+function mergedData(){return BASE.map(applyEdit)}
 let DATA=mergedData(), filtered=[...DATA];
 const fields={district:"DISTRICT",taluk:"TALUK",village:"VILLAGE",basin:"BASIN DIVISION",tank:"TANK",currentStatus:"CURRENT STATUS"};
 const $=id=>document.getElementById(id), clean=v=>(v===null||v===undefined||String(v).trim()==="")?"—":String(v);
@@ -157,13 +214,13 @@ function unique(field,base=DATA){
   });
   return [...map.values()].sort((a,b)=>a.localeCompare(b));
 }
-function fillSelect(id,values,current=""){const el=$(id);el.innerHTML='<option value="">All</option>'+values.map(v=>`<option>${v}</option>`).join("");if(values.map(String).includes(String(current)))el.value=current}
+function fillSelect(id,values,current=""){const el=$(id);el.innerHTML='<option value="">All</option>'+values.map(v=>`<option>${escHtml(v)}</option>`).join("");if(values.map(String).includes(String(current)))el.value=current}
 function matchesExcept(r,except){for(const [id,field] of Object.entries(fields)){if(id===except)continue;const v=$(id).value;if(v&&normalize(r[field])!==normalize(v))return false}const q=$("search").value.trim().toLowerCase();if(q&&except!=="search"&&!Object.values(r).some(v=>String(v??"").toLowerCase().includes(q)))return false;return true}
 function updateCascades(changed){for(const [id,field] of Object.entries(fields)){if(id===changed)continue;const cur=$(id).value;fillSelect(id,unique(field,DATA.filter(r=>matchesExcept(r,id))),cur)}}
 function applyFilters(changed){DATA=mergedData();if(changed)updateCascades(changed);const q=$("search").value.trim().toLowerCase();filtered=DATA.filter(r=>{for(const [id,field] of Object.entries(fields)){const v=$(id).value;if(v&&normalize(r[field])!==normalize(v))return false}return !q||Object.values(r).some(v=>String(v??"").toLowerCase().includes(q))});render()}
 function countBy(field){const m={};filtered.forEach(r=>{const k=clean(r[field]);m[k]=(m[k]||0)+1});return Object.entries(m).sort((a,b)=>b[1]-a[1])}
-function renderBars(id,pairs,limit=10){const top=pairs.slice(0,limit),max=Math.max(1,...top.map(x=>x[1]));$(id).innerHTML=top.length?top.map(([k,v])=>`<div class="bar-row"><div class="bar-label">${k}</div><div class="bar-bg"><div class="bar-fill" style="width:${v/max*100}%"></div></div><div class="bar-value">${v}</div></div>`).join(""):'<div class="empty">No data</div>'}
-function render(){$("kApplications").textContent=filtered.length;$("kArea").textContent=filtered.reduce((s,r)=>s+(Number(r._AREA_DECIMAL)||0),0).toFixed(2);$("kDistricts").textContent=new Set(filtered.map(r=>r.DISTRICT).filter(Boolean)).size;$("kTaluks").textContent=new Set(filtered.map(r=>r.TALUK).filter(Boolean)).size;$("kVillages").textContent=new Set(filtered.map(r=>r.VILLAGE).filter(Boolean)).size;$("kBasins").textContent=new Set(filtered.map(r=>r["BASIN DIVISION"]).filter(Boolean)).size;$("kTanks").textContent=new Set(filtered.map(r=>r.TANK).filter(v=>v!==null&&v!==undefined&&String(v).trim()!=="")).size;renderBars("districtChart",countBy("DISTRICT"));renderBars("statusChart",countBy("CURRENT STATUS"));$("resultCount").textContent=`${filtered.length} record${filtered.length===1?"":"s"}`;$("empty").hidden=filtered.length>0;$("tbody").innerHTML=filtered.map((r,i)=>`<tr data-i="${i}" title="Click to view full details"><td>${clean(r["S. No."])}</td><td>${clean(r.DISTRICT)}</td><td>${clean(r.TALUK)}</td><td>${clean(r.VILLAGE)}</td><td>${clean(normalize(r["BASIN DIVISION"]))}</td><td>${clean(r.TANK)}</td><td>${clean(r["S.F. No."])}</td><td>${clean(r.HECTARE)}</td><td><span class="stage">${clean(r["CURRENT STATUS"])}</span></td></tr>`).join("");document.querySelectorAll("tbody tr").forEach(tr=>tr.addEventListener("click",()=>showDetails(filtered[Number(tr.dataset.i)])))}
+function renderBars(id,pairs,limit=10){const top=pairs.slice(0,limit),max=Math.max(1,...top.map(x=>x[1]));$(id).innerHTML=top.length?top.map(([k,v])=>`<div class="bar-row"><div class="bar-label">${escHtml(k)}</div><div class="bar-bg"><div class="bar-fill" style="width:${v/max*100}%"></div></div><div class="bar-value">${v}</div></div>`).join(""):'<div class="empty">No data</div>'}
+function render(){$("kApplications").textContent=filtered.length;$("kArea").textContent=filtered.reduce((s,r)=>s+(Number(r._AREA_DECIMAL)||0),0).toFixed(2);$("kDistricts").textContent=new Set(filtered.map(r=>r.DISTRICT).filter(Boolean)).size;$("kTaluks").textContent=new Set(filtered.map(r=>r.TALUK).filter(Boolean)).size;$("kVillages").textContent=new Set(filtered.map(r=>r.VILLAGE).filter(Boolean)).size;$("kBasins").textContent=new Set(filtered.map(r=>r["BASIN DIVISION"]).filter(Boolean)).size;$("kTanks").textContent=new Set(filtered.map(r=>r.TANK).filter(v=>v!==null&&v!==undefined&&String(v).trim()!=="")).size;renderBars("districtChart",countBy("DISTRICT"));renderBars("statusChart",countBy("CURRENT STATUS"));$("resultCount").textContent=`${filtered.length} record${filtered.length===1?"":"s"}`;$("empty").hidden=filtered.length>0;$("tbody").innerHTML=filtered.map((r,i)=>`<tr data-i="${i}" title="Click to view full details"><td>${clean(r["S. No."])}</td><td>${clean(r.DISTRICT)}</td><td>${clean(r.TALUK)}</td><td>${clean(r.VILLAGE)}</td><td>${clean(normalize(r["BASIN DIVISION"]))}</td><td>${clean(r.TANK)}</td><td>${clean(r["S.F. No."])}</td><td>${clean(r.HECTARE)}</td><td><span class="stage">${escHtml(clean(r["CURRENT STATUS"]))}</span>${updates[r._ID]?'<span class="edited-tag" title="Updated in this browser, not yet uploaded">Updated</span>':""}</td><td><button type="button" class="updbtn" data-upd="${i}">Update Status</button></td></tr>`).join("");document.querySelectorAll("tbody tr").forEach(tr=>{if(updates[filtered[Number(tr.dataset.i)]._ID])tr.classList.add("edited");tr.addEventListener("click",e=>{if(e.target.closest("[data-upd]"))return;showDetails(filtered[Number(tr.dataset.i)])})});document.querySelectorAll("[data-upd]").forEach(b=>b.addEventListener("click",e=>{e.stopPropagation();openStatusEditor(filtered[Number(b.dataset.upd)])}));renderEditsBar()}
 
 function showDetails(r){
   $("detailTitle").textContent=`Application ${clean(r["S. No."])} — ${clean(r.VILLAGE)}`;
@@ -183,7 +240,7 @@ function showDetails(r){
   });
   $("detailGrid").innerHTML=ordered
     .filter(([k])=>!hidden.has(k))
-    .map(([k,v])=>`<div class="detail"><b>${k.replaceAll("_"," ")}</b><span>${clean(v)}</span></div>`)
+    .map(([k,v])=>`<div class="detail"><b>${escHtml(k.replaceAll("_"," "))}</b><span>${escHtml(clean(v))}</span></div>`)
     .join("");
   $("detailsDialog").showModal();
 }
@@ -222,7 +279,7 @@ function exportValue(v){return (v===null||v===undefined)?"":(typeof v==="number"
 function activeFilters(){const out=[];for(const id of Object.keys(fields)){const v=$(id).value;if(v)out.push([FILTER_LABELS[id],v])}const q=$("search").value.trim();if(q)out.push(["Search",q]);return out}
 function exportFileName(ext){const parts=activeFilters().map(([,v])=>v);const tag=parts.length?parts.join("_"):"All";const d=new Date(),pad=n=>String(n).padStart(2,"0");return `WRD_Applications_${tag}_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.${ext}`.replace(/[^\w.\-]+/g,"_").replace(/_+/g,"_")}
 function escXml(v){return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
-const escHtml=escXml;
+function escHtml(v){return escXml(v)}
 function colName(i){let s="";i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s}
 
 const CRC_TABLE=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -266,27 +323,174 @@ function buildXlsx(columns,rows){
     {name:"xl/worksheets/sheet1.xml",data:x+`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths}</cols><sheetData>${sheetRows}</sheetData><autoFilter ref="A1:${last}"/></worksheet>`}
   ]);
 }
-function downloadBlob(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+const IS_MOBILE=/iPad|iPhone|iPod|Android/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+function anchorDownload(blob,name){
+  const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;a.rel="noopener";
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+function downloadBlob(blob,name){
+  // Phones (iPhone/iPad/Android, also home-screen apps and in-app browsers) ignore normal downloads,
+  // so use the share sheet there: "Save to Files", WhatsApp, Mail, etc.
+  if(IS_MOBILE&&navigator.share&&typeof File==="function"){
+    try{
+      const file=new File([blob],name,{type:blob.type||"application/octet-stream"});
+      if(!navigator.canShare||navigator.canShare({files:[file]})){
+        navigator.share({files:[file],title:name}).catch(err=>{if(err&&err.name!=="AbortError")anchorDownload(blob,name)});
+        return;
+      }
+    }catch(e){}
+  }
+  anchorDownload(blob,name);
+}
 function downloadExcel(){if(!filtered.length){alert("No records match the current filters.");return}downloadBlob(buildXlsx(exportColumns(),filtered),exportFileName("xlsx"))}
 
 const PDF_COLUMNS=[["S. No.","S.No."],["DISTRICT","District"],["TALUK","Taluk"],["VILLAGE","Village"],["BASIN DIVISION","Basin Division"],["TANK","Tank"],["S.F. No.","S.F. No."],["HECTARE","Area (Ha)"],["NAME OF THE EXECUTIVE ENGINEER","Executive Engineer"],["CURRENT STATUS","Current Status"]];
+/* Real PDF file, built in the browser (no print dialog, no libraries) */
+const HELV=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const HELVB=[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+function pdfText(v){return String(v??"").replace(/[–—•]/g,"-").replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/\s+/g," ").replace(/[^\x20-\x7E]/g,"?")}
+function textWidth(t,size,bold){const w=bold?HELVB:HELV;let s=0;for(const ch of t){const c=ch.charCodeAt(0);s+=(c>=32&&c<=126)?w[c-32]:556}return s*size/1000}
+function wrapText(t,width,size,bold){
+  t=pdfText(t);if(!t)return [""];
+  const out=[];let line="";
+  for(const word of t.split(" ")){
+    let w=word;
+    while(textWidth(w,size,bold)>width){ // break very long words
+      let k=w.length;while(k>1&&textWidth(w.slice(0,k),size,bold)>width)k--;
+      if(line){out.push(line);line=""}
+      out.push(w.slice(0,k));w=w.slice(k);
+    }
+    const tryLine=line?line+" "+w:w;
+    if(textWidth(tryLine,size,bold)<=width)line=tryLine;else{if(line)out.push(line);line=w}
+  }
+  if(line)out.push(line);return out.length?out:[""];
+}
+function pdfEsc(t){return t.replace(/\\/g,"\\\\").replace(/\(/g,"\\(").replace(/\)/g,"\\)")}
+function buildPdf(title,metaLines,columns,rows){
+  const W=842,H=595,M=28,FS=7.5,LH=9.4,PAD=3,HFS=7.5;
+  const weights=[28,60,60,80,120,72,55,40,90,105],tw=weights.reduce((a,b)=>a+b,0);
+  const cw=weights.map(x=>x*(W-2*M)/tw);
+  const pages=[];let ops,y;
+  const fmt=n=>(Math.round(n*100)/100).toString();
+  const text=(x,yy,t,size,bold)=>ops.push(`BT /${bold?"F2":"F1"} ${size} Tf ${fmt(x)} ${fmt(yy)} Td (${pdfEsc(t)}) Tj ET`);
+  const rowBlock=(cells,bold,fill)=>{
+    const wrapped=cells.map((c,i)=>wrapText(c,cw[i]-2*PAD,bold?HFS:FS,bold));
+    const h=Math.max(...wrapped.map(l=>l.length))*LH+2*PAD-1;
+    return {wrapped,h,bold,fill};
+  };
+  const header=rowBlock(columns.map(c=>c[1]),true,true);
+  const drawRow=b=>{
+    let x=M;
+    if(b.fill)ops.push(`0.898 0.933 0.953 rg ${fmt(M)} ${fmt(y-b.h)} ${fmt(W-2*M)} ${fmt(b.h)} re f 0 g`);
+    b.wrapped.forEach((lines,i)=>{
+      ops.push(`${fmt(x)} ${fmt(y-b.h)} ${fmt(cw[i])} ${fmt(b.h)} re S`);
+      lines.forEach((ln,j)=>text(x+PAD,y-PAD-FS-j*LH+1,ln,b.bold?HFS:FS,b.bold));
+      x+=cw[i];
+    });
+    y-=b.h;
+  };
+  const newPage=first=>{
+    ops=["0.6 G 0.5 w"];pages.push(ops);y=H-M;
+    if(first){
+      ops.push("0.027 0.349 0.522 rg");text(M,y-14,pdfText(title),14,true);ops.push("0 g");y-=24;
+      metaLines.forEach(m=>wrapText(m,W-2*M,8,false).forEach(l=>{text(M,y-8,l,8,false);y-=11}));
+      y-=6;
+    }
+    drawRow(header);
+  };
+  newPage(true);
+  for(const r of rows){
+    const b=rowBlock(columns.map(([k])=>clean(normalize(r[k]))),false,false);
+    if(y-b.h<M+14)newPage(false);
+    drawRow(b);
+  }
+  // footers
+  pages.forEach((p,i)=>{ops=p;text(W-M-60,M-14,`Page ${i+1} of ${pages.length}`,7,false);text(M,M-14,"WRD Application Dashboard - AppGeo Private Limited",7,false)});
+  // assemble
+  const objs=[];
+  objs[1]="<< /Type /Catalog /Pages 2 0 R >>";
+  objs[3]="<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+  objs[4]="<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+  const kids=[];
+  pages.forEach((p,i)=>{
+    const po=5+i*2,co=po+1,stream=p.join("\n");
+    kids.push(`${po} 0 R`);
+    objs[po]=`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${co} 0 R >>`;
+    objs[co]=`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+  });
+  objs[2]=`<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pages.length} >>`;
+  objs.push(undefined);
+  let out="%PDF-1.4\n";const offs=[];
+  for(let i=1;i<objs.length;i++){if(objs[i]===undefined)continue;offs[i]=out.length;out+=`${i} 0 obj\n${objs[i]}\nendobj\n`}
+  const n=objs.length-1,xref=out.length;
+  out+=`xref\n0 ${n+1}\n0000000000 65535 f \n`;
+  for(let i=1;i<=n;i++)out+=String(offs[i]||0).padStart(10,"0")+(offs[i]?" 00000 n \n":" 65535 f \n");
+  out+=`trailer\n<< /Size ${n+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return new Blob([out],{type:"application/pdf"});
+}
 function downloadPdf(){
   if(!filtered.length){alert("No records match the current filters.");return}
   const f=activeFilters();
   const area=filtered.reduce((s,r)=>s+(Number(r._AREA_DECIMAL)||0),0).toFixed(2);
-  $("printArea").innerHTML=`<h1>WRD Application Report</h1>
-    <p class="meta"><b>Filters:</b> ${f.length?f.map(([k,v])=>`${escHtml(k)}: ${escHtml(v)}`).join(" &nbsp;|&nbsp; "):"None (all records)"}<br>
-    <b>Records:</b> ${filtered.length} &nbsp;|&nbsp; <b>Total area:</b> ${area} Ha &nbsp;|&nbsp; <b>Data updated:</b> ${escHtml($("lastUpdated").textContent)} &nbsp;|&nbsp; <b>Printed:</b> ${escHtml(new Date().toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"}))}</p>
-    <table><thead><tr>${PDF_COLUMNS.map(([,h])=>`<th>${h}</th>`).join("")}</tr></thead>
-    <tbody>${filtered.map(r=>`<tr>${PDF_COLUMNS.map(([k])=>`<td>${escHtml(clean(normalize(r[k])))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-  const oldTitle=document.title;document.title=exportFileName("pdf").replace(/\.pdf$/,"");
-  const restore=()=>{document.title=oldTitle;window.removeEventListener("afterprint",restore)};
-  window.addEventListener("afterprint",restore);
-  window.print();
+  const meta=[
+    "Filters: "+(f.length?f.map(([k,v])=>`${k}: ${v}`).join("  |  "):"None (all records)"),
+    `Records: ${filtered.length}  |  Total area: ${area} Ha  |  Data updated: ${$("lastUpdated").textContent}  |  Printed: ${new Date().toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"})}`
+  ];
+  downloadBlob(buildPdf("WRD Application Report",meta,PDF_COLUMNS,filtered),exportFileName("pdf"));
 }
 $("downloadExcel").addEventListener("click",downloadExcel);
+
+/* ---------- Update Status (per row) ---------- */
+const STATUS_OPTIONS=["Pending at RDO","Precise Area Letter Received","Mining Plan Submitted","Mining Plan Approved by AD Mines","EC Online Application Submitted","SEAC Meeting","Authority Meeting","EC Granted","EC Rejected"];
+const DATE_FIELDS=[["AFFIDAVIT COMPLETED DATE","Affidavit Completed Date"],["ONLINE APPLICATION DATE to AD MINES","Online Application Date to AD Mines"],["ONLINE CHALLAN  TO AD MINES","Online Challan to AD Mines"],["PRECISE LETTER COMMUNICATED DATE","Precise Letter Communicated Date"],["MINING PLAN COMPLETED DATE","Mining Plan Completed Date"],["EC ONLINE APPLICATION DATE","EC Online Application Date"],["SEAC MEETING","SEAC Meeting"],["AUTHORITY MEETING","Authority Meeting"],["EC STATUS","EC Status"]];
+const OTHER="__other__";
+let editing=null;
+function statusChoices(){const m=new Map();[...STATUS_OPTIONS,...unique("CURRENT STATUS",BASE),...unique("CURRENT STATUS",mergedData())].forEach(v=>{const k=normalize(v).toLowerCase();if(k&&!m.has(k))m.set(k,normalize(v))});return [...m.values()]}
+function openStatusEditor(r){
+  editing=r;
+  const base=BASE_BY_ID.get(String(r._ID))||r;
+  $("statusTitle").textContent=`Update Status — S.No. ${clean(r["S. No."])}, ${clean(r.VILLAGE)} (${clean(r["S.F. No."])})`;
+  const cur=normalize(r["CURRENT STATUS"]);
+  $("stSelect").innerHTML=statusChoices().map(v=>`<option${sameVal(v,cur)?" selected":""}>${escHtml(v)}</option>`).join("")+`<option value="${OTHER}">Other (type a new status)…</option>`;
+  $("stOther").value="";$("stOtherWrap").hidden=true;$("stErr").hidden=true;
+  $("stDates").innerHTML=DATE_FIELDS.filter(([k])=>k in base||k in r).map(([k,label])=>`<div><label>${escHtml(label)}<input data-field="${escHtml(k)}" value="${escHtml(r[k]??"")}" placeholder="${k==="EC STATUS"?"":"DD.MM.YYYY"}"></label></div>`).join("");
+  $("stRevert").hidden=!updates[r._ID];
+  $("statusDialog").showModal();
+}
+$("stSelect").addEventListener("change",()=>{const o=$("stSelect").value===OTHER;$("stOtherWrap").hidden=!o;if(o)$("stOther").focus()});
+function closeStatus(){$("statusDialog").close();editing=null}
+$("statusClose").addEventListener("click",closeStatus);
+$("stCancel").addEventListener("click",closeStatus);
+function validDate(v){if(!v)return true;const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v);if(!m)return false;const d=+m[1],mo=+m[2],y=+m[3];const dt=new Date(y,mo-1,d);return dt.getFullYear()===y&&dt.getMonth()===mo-1&&dt.getDate()===d}
+$("statusForm").addEventListener("submit",e=>{
+  e.preventDefault();if(!editing)return;
+  const id=String(editing._ID),base=BASE_BY_ID.get(id);
+  let status=$("stSelect").value===OTHER?normalize($("stOther").value):normalize($("stSelect").value);
+  const err=m=>{$("stErr").textContent=m;$("stErr").hidden=false};
+  if(!status)return err("Please choose or type a status.");
+  const newVals={"CURRENT STATUS":status};
+  for(const inp of $("stDates").querySelectorAll("input[data-field]")){
+    const k=inp.dataset.field,v=normalize(inp.value);
+    if(k!=="EC STATUS"&&!validDate(v))return err(`"${v}" is not a valid date. Use DD.MM.YYYY, for example 05.12.2026.`);
+    newVals[k]=v===""?null:v;
+  }
+  const f={};
+  for(const [k,v] of Object.entries(newVals)){if(!sameVal(base[k],v))f[k]={orig:base[k]??null,val:v}}
+  if(Object.keys(f).length)updates[id]={at:new Date().toISOString(),fields:f};else delete updates[id];
+  saveUpdates();closeStatus();refreshAfterEdit();
+});
+$("stRevert").addEventListener("click",()=>{if(!editing)return;delete updates[String(editing._ID)];saveUpdates();closeStatus();refreshAfterEdit()});
+function refreshAfterEdit(){DATA=mergedData();fillSelect("currentStatus",unique("CURRENT STATUS",DATA),$("currentStatus").value);applyFilters("currentStatus")}
+function renderEditsBar(){const n=Object.keys(updates).length;$("editsBar").hidden=n===0;$("editsText").textContent=`${n} record${n===1?"":"s"} updated in this browser and not yet published.`}
+function downloadDataJs(){
+  const rows=mergedData(),now=new Date().toISOString();
+  const js=`window.WRD_DATA_UPDATED_AT = ${JSON.stringify(now)};\nwindow.WRD_EXCEL_MODIFIED_AT = ${JSON.stringify(EXCEL_MODIFIED_AT)};\nwindow.WRD_DATA = ${JSON.stringify(rows)};\n`;
+  downloadBlob(new Blob([js],{type:"text/javascript"}),"data.js");
+}
+$("downloadDataJs").addEventListener("click",downloadDataJs);
+$("clearEdits").addEventListener("click",()=>{if(!confirm("Remove all status updates saved in this browser?"))return;updates={};saveUpdates();refreshAfterEdit()});
 $("downloadPdf").addEventListener("click",downloadPdf);
-render();
+applyFilters();
 if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("service-worker.js");
 </script>
 </body></html>
